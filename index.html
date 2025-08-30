@@ -1,0 +1,875 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LLM Agent POC - Multi-Tool Reasoning</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" rel="stylesheet">
+    <style>
+        .conversation-container {
+            height: 70vh;
+            overflow-y: auto;
+            border: 1px solid #dee2e6;
+            padding: 1rem;
+            background-color: #f8f9fa;
+        }
+        .message {
+            margin-bottom: 1rem;
+            padding: 0.75rem;
+            border-radius: 0.5rem;
+        }
+        .user-message {
+            background-color: #007bff;
+            color: white;
+            margin-left: 20%;
+        }
+        .agent-message {
+            background-color: white;
+            border: 1px solid #dee2e6;
+            margin-right: 20%;
+        }
+        .tool-call {
+            background-color: #e9ecef;
+            border-left: 4px solid #6c757d;
+            margin: 0.5rem 0;
+            padding: 0.5rem;
+            font-family: monospace;
+            font-size: 0.9rem;
+        }
+        .tool-result {
+            background-color: #d1ecf1;
+            border-left: 4px solid #bee5eb;
+            margin: 0.5rem 0;
+            padding: 0.5rem;
+            font-family: monospace;
+            font-size: 0.9rem;
+        }
+        .code-execution {
+            background-color: #fff3cd;
+            border: 1px solid #ffeaa7;
+            border-radius: 0.25rem;
+            padding: 1rem;
+            margin: 0.5rem 0;
+        }
+        .spinner-border-sm {
+            width: 1rem;
+            height: 1rem;
+        }
+        .btn-loading {
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container-fluid py-4">
+        <div class="row">
+            <div class="col-12">
+                <div class="d-flex justify-content-between align-items-center mb-4">
+                    <h1 class="h3 mb-0">🤖 LLM Agent POC</h1>
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-outline-secondary btn-sm" onclick="clearConversation()">Clear Chat</button>
+                        <button class="btn btn-outline-primary btn-sm" onclick="showLLMConfig()">Configure LLM</button>
+                    </div>
+                </div>
+                
+                <!-- Alert Container -->
+                <div id="alertContainer"></div>
+                
+                <!-- Conversation Container -->
+                <div id="conversationContainer" class="conversation-container mb-3"></div>
+                
+                <!-- Input Form -->
+                <div class="row">
+                    <div class="col-12">
+                        <form id="chatForm" class="d-flex gap-2">
+                            <input type="text" id="userInput" class="form-control" 
+                                   placeholder="Enter your message..." required>
+                            <button type="submit" id="submitBtn" class="btn btn-primary">
+                                Send
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <script type="module">
+        import { openaiConfig } from "https://cdn.jsdelivr.net/npm/bootstrap-llm-provider@1.2";
+        
+        // Global state
+        let conversation = [];
+        let llmConfig = null;
+        
+        // Initialize the application
+        async function init() {
+            try {
+                llmConfig = await openaiConfig({
+                    title: "Configure LLM Provider",
+                    help: '<div class="alert alert-info"><strong>AI Pipe Integration:</strong> Get free access at <a href="https://aipipe.org/login" target="_blank">aipipe.org/login</a><br><strong>Recommended:</strong> Use <code>https://aipipe.org/openrouter/v1</code> for 300+ models</div>',
+                    baseUrls: [
+                        { url: "https://aipipe.org/openrouter/v1", name: "AI Pipe - OpenRouter (300+ models)" },
+                        { url: "https://aipipe.org/openai/v1", name: "AI Pipe - OpenAI" },
+                        { url: "https://aipipe.org/geminiv1beta", name: "AI Pipe - Google Gemini" },
+                        { url: "https://api.openai.com/v1", name: "OpenAI Direct" },
+                        { url: "https://openrouter.ai/api/v1", name: "OpenRouter Direct" }
+                    ]
+                });
+                showAlert("LLM configured successfully!", "success");
+            } catch (error) {
+                showAlert(`Failed to configure LLM: ${error.message}`, "danger");
+            }
+        }
+        
+        // Show/hide LLM configuration
+        window.showLLMConfig = async function() {
+            try {
+                llmConfig = await openaiConfig({ 
+                    show: true,
+                    baseUrls: [
+                        { url: "https://aipipe.org/openrouter/v1", name: "AI Pipe - OpenRouter (300+ models)" },
+                        { url: "https://aipipe.org/openai/v1", name: "AI Pipe - OpenAI" },
+                        { url: "https://aipipe.org/geminiv1beta", name: "AI Pipe - Google Gemini" },
+                        { url: "https://api.openai.com/v1", name: "OpenAI Direct" },
+                        { url: "https://openrouter.ai/api/v1", name: "OpenRouter Direct" }
+                    ]
+                });
+                showAlert("LLM reconfigured successfully!", "success");
+            } catch (error) {
+                showAlert(`Failed to configure LLM: ${error.message}`, "danger");
+            }
+        };
+        
+        // Alert system
+        function showAlert(message, type = "info") {
+            const alertContainer = document.getElementById('alertContainer');
+            const alertId = `alert-${Date.now()}`;
+            
+            const alertHtml = `
+                <div id="${alertId}" class="alert alert-${type} alert-dismissible fade show" role="alert">
+                    ${message}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            `;
+            
+            alertContainer.insertAdjacentHTML('beforeend', alertHtml);
+            
+            // Auto-dismiss after 5 seconds
+            setTimeout(() => {
+                const alert = document.getElementById(alertId);
+                if (alert) {
+                    bootstrap.Alert.getOrCreateInstance(alert).close();
+                }
+            }, 5000);
+        }
+        
+        // Clear conversation
+        window.clearConversation = function() {
+            conversation = [];
+            document.getElementById('conversationContainer').innerHTML = '';
+        };
+        
+        // Add message to conversation UI
+        function addMessage(content, isUser = false, isToolCall = false, isToolResult = false) {
+            const container = document.getElementById('conversationContainer');
+            const messageDiv = document.createElement('div');
+            
+            if (isToolCall) {
+                messageDiv.className = 'tool-call';
+                messageDiv.innerHTML = `<strong>🔧 Tool Call:</strong> ${content}`;
+            } else if (isToolResult) {
+                messageDiv.className = 'tool-result';
+                messageDiv.innerHTML = `<strong>📋 Tool Result:</strong> ${content}`;
+            } else {
+                messageDiv.className = `message ${isUser ? 'user-message' : 'agent-message'}`;
+                messageDiv.innerHTML = `<strong>${isUser ? 'You' : 'Agent'}:</strong> ${content}`;
+            }
+            
+            container.appendChild(messageDiv);
+            container.scrollTop = container.scrollHeight;
+        }
+        
+        // Tool implementations
+        const tools = [
+            {
+                type: "function",
+                function: {
+                    name: "google_search",
+                    description: "Search Google for information and return snippet results",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            query: {
+                                type: "string",
+                                description: "The search query"
+                            }
+                        },
+                        required: ["query"]
+                    }
+                }
+            },
+            {
+                type: "function", 
+                function: {
+                    name: "ai_pipe",
+                    description: "Use AI Pipe proxy for flexible data workflows and API calls",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            action: {
+                                type: "string",
+                                description: "The action to perform (e.g., 'proxy', 'similarity')"
+                            },
+                            url: {
+                                type: "string",
+                                description: "URL to proxy (for proxy action)"
+                            },
+                            data: {
+                                type: "object",
+                                description: "Data payload for the request"
+                            }
+                        },
+                        required: ["action"]
+                    }
+                }
+            },
+            {
+                type: "function",
+                function: {
+                    name: "execute_javascript",
+                    description: "Securely execute JavaScript code in a sandboxed browser environment. Supports data processing, calculations, algorithms, and visualizations. Has access to Math, JSON, Date, Array, Object, String, Number, console methods, and utility functions. Blocks access to DOM, network, and other browser APIs for security.",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            code: {
+                                type: "string", 
+                                description: "JavaScript code to execute safely in sandbox. Examples: mathematical calculations, data processing, algorithm implementations, JSON manipulation, date operations"
+                            }
+                        },
+                        required: ["code"]
+                    }
+                }
+            }
+        ];
+        
+        // Tool call handlers
+        async function handleGoogleSearch(query) {
+            try {
+                console.log("Starting Google Search for:", query);
+                
+                // Method 1: Try SerpApi (free tier available)
+                try {
+                    const serpApiResult = await searchWithSerpApi(query);
+                    if (serpApiResult) return serpApiResult;
+                } catch (error) {
+                    console.log("SerpApi failed:", error.message);
+                }
+                
+                // Method 2: Try Bing Search via AI Pipe proxy
+                try {
+                    const bingResult = await searchWithBing(query);
+                    if (bingResult) return bingResult;
+                } catch (error) {
+                    console.log("Bing search failed:", error.message);
+                }
+                
+                // Method 3: Try DuckDuckGo instant answers
+                try {
+                    const ddgResult = await searchWithDuckDuckGo(query);
+                    if (ddgResult) return ddgResult;
+                } catch (error) {
+                    console.log("DuckDuckGo failed:", error.message);
+                }
+                
+                // Method 4: Web scraping approach (last resort)
+                return await searchWithWebScraping(query);
+                
+            } catch (error) {
+                console.error("All search methods failed:", error);
+                return `Search functionality is currently unavailable. Error: ${error.message}. Please try a different search term or check your internet connection.`;
+            }
+        }
+        
+        // Method 1: SerpApi (Google Search Results API)
+        async function searchWithSerpApi(query) {
+            // Using a demo API key - in production you'd want your own
+            const apiKey = "demo"; // Free demo key with limited requests
+            const serpUrl = `https://serpapi.com/search.json?engine=google&q=${encodeURIComponent(query)}&api_key=${apiKey}`;
+            const proxyUrl = `https://aipipe.org/proxy/${encodeURIComponent(serpUrl)}`;
+            
+            console.log("Trying SerpApi:", proxyUrl);
+            
+            const response = await fetch(proxyUrl);
+            const data = await response.json();
+            
+            console.log("SerpApi response:", data);
+            
+            if (data.organic_results && data.organic_results.length > 0) {
+                const results = data.organic_results.slice(0, 5).map(item => ({
+                    title: item.title,
+                    snippet: item.snippet,
+                    link: item.link
+                }));
+                return `Found ${results.length} results via SerpApi:\n${results.map(r => `• ${r.title}: ${r.snippet}`).join('\n')}`;
+            }
+            
+            throw new Error("No results from SerpApi");
+        }
+        
+        // Method 2: Bing Search API
+        async function searchWithBing(query) {
+            // Using Bing's search endpoint (may work without API key for basic searches)
+            const bingUrl = `https://www.bing.com/search?q=${encodeURIComponent(query)}&format=json`;
+            const proxyUrl = `https://aipipe.org/proxy/${encodeURIComponent(bingUrl)}`;
+            
+            console.log("Trying Bing search:", proxyUrl);
+            
+            const response = await fetch(proxyUrl);
+            
+            if (!response.ok) {
+                throw new Error(`Bing search failed: ${response.status}`);
+            }
+            
+            // Since we're getting HTML, we'll need to parse it differently
+            // This is a simplified approach
+            throw new Error("Bing HTML parsing not implemented");
+        }
+        
+        // Method 3: DuckDuckGo Instant Answer API
+        async function searchWithDuckDuckGo(query) {
+            const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`;
+            const proxyUrl = `https://aipipe.org/proxy/${encodeURIComponent(ddgUrl)}`;
+            
+            console.log("Trying DuckDuckGo:", proxyUrl);
+            
+            const response = await fetch(proxyUrl);
+            const data = await response.json();
+            
+            console.log("DuckDuckGo response:", data);
+            
+            let results = [];
+            
+            if (data.Abstract && data.Abstract.length > 0) {
+                results.push(`Abstract: ${data.Abstract}`);
+                if (data.AbstractURL) {
+                    results.push(`Source: ${data.AbstractURL}`);
+                }
+            }
+            
+            if (data.RelatedTopics && data.RelatedTopics.length > 0) {
+                const topics = data.RelatedTopics.slice(0, 3)
+                    .filter(topic => topic.Text)
+                    .map(topic => `• ${topic.Text}`);
+                if (topics.length > 0) {
+                    results.push(`Related Topics:\n${topics.join('\n')}`);
+                }
+            }
+            
+            if (data.Results && data.Results.length > 0) {
+                const searchResults = data.Results.slice(0, 3).map(result => 
+                    `• ${result.Text}`
+                );
+                results.push(`Search Results:\n${searchResults.join('\n')}`);
+            }
+            
+            if (results.length > 0) {
+                return `DuckDuckGo results for "${query}":\n\n${results.join('\n\n')}`;
+            }
+            
+            throw new Error("No useful results from DuckDuckGo");
+        }
+        
+        // Method 4: Web scraping approach using a search aggregator
+        async function searchWithWebScraping(query) {
+            try {
+                // Try using a search aggregator service
+                const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+                const proxyUrl = `https://aipipe.org/proxy/${encodeURIComponent(searchUrl)}`;
+                
+                console.log("Trying web scraping approach:", proxyUrl);
+                
+                const response = await fetch(proxyUrl);
+                const html = await response.text();
+                
+                // Simple HTML parsing for search results
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(html, 'text/html');
+                
+                // Look for result elements (this is a simplified approach)
+                const resultElements = doc.querySelectorAll('.result__body');
+                
+                if (resultElements.length > 0) {
+                    const results = Array.from(resultElements).slice(0, 5).map(element => {
+                        const titleElement = element.querySelector('.result__title');
+                        const snippetElement = element.querySelector('.result__snippet');
+                        
+                        return {
+                            title: titleElement ? titleElement.textContent.trim() : 'No title',
+                            snippet: snippetElement ? snippetElement.textContent.trim() : 'No snippet'
+                        };
+                    }).filter(result => result.title !== 'No title');
+                    
+                    if (results.length > 0) {
+                        return `Found ${results.length} results via web scraping:\n${results.map(r => `• ${r.title}: ${r.snippet}`).join('\n')}`;
+                    }
+                }
+                
+                // Fallback: provide a helpful message
+                return `I was unable to retrieve search results for "${query}" at the moment. This could be due to:
+1. API rate limits or quota exhaustion
+2. Network connectivity issues
+3. Search service availability
+
+You can try:
+- Rephrasing your search query
+- Searching for more general terms
+- Asking me to help with something else instead
+
+What else would you like to know about?`;
+                
+            } catch (error) {
+                console.error("Web scraping failed:", error);
+                throw error;
+            }
+        }
+        
+        async function handleAIPipe(action, url, data) {
+            try {
+                let apiUrl;
+                let options = {
+                    headers: {
+                        'Content-Type': 'application/json'
+                    }
+                };
+                
+                switch (action) {
+                    case 'proxy':
+                        if (!url) throw new Error("URL required for proxy action");
+                        apiUrl = `https://aipipe.org/proxy/${encodeURIComponent(url)}`;
+                        break;
+                    case 'similarity':
+                        apiUrl = 'https://aipipe.org/similarity';
+                        options.method = 'POST';
+                        options.body = JSON.stringify(data);
+                        if (llmConfig?.apiKey) {
+                            options.headers['Authorization'] = `Bearer ${llmConfig.apiKey}`;
+                        }
+                        break;
+                    default:
+                        throw new Error(`Unknown AI Pipe action: ${action}`);
+                }
+                
+                const response = await fetch(apiUrl, options);
+                const result = await response.json();
+                return JSON.stringify(result, null, 2);
+            } catch (error) {
+                return `AI Pipe error: ${error.message}`;
+            }
+        }
+        
+        async function handleJavaScriptExecution(code) {
+            try {
+                console.log("Executing JavaScript code:", code);
+                
+                // Create sandboxed execution environment with safe globals
+                const sandbox = {
+                    // Safe console methods
+                    console: {
+                        log: (...args) => args.map(arg => typeof arg === 'object' ? JSON.stringify(arg) : String(arg)).join(' '),
+                        error: (...args) => `Error: ${args.join(' ')}`,
+                        warn: (...args) => `Warning: ${args.join(' ')}`,
+                        info: (...args) => `Info: ${args.join(' ')}`
+                    },
+                    // Safe built-in objects
+                    Math: Math,
+                    JSON: JSON,
+                    Date: Date,
+                    Array: Array,
+                    Object: Object,
+                    String: String,
+                    Number: Number,
+                    Boolean: Boolean,
+                    RegExp: RegExp,
+                    parseInt: parseInt,
+                    parseFloat: parseFloat,
+                    isNaN: isNaN,
+                    isFinite: isFinite,
+                    
+                    // Utility functions
+                    setTimeout: (fn, delay) => `setTimeout called with ${delay}ms delay`,
+                    setInterval: (fn, delay) => `setInterval called with ${delay}ms delay`,
+                    
+                    // Chart/visualization helper (simulated)
+                    createChart: (data) => `Chart created with data: ${JSON.stringify(data)}`,
+                    
+                    // Data manipulation helpers
+                    processData: (data) => data,
+                    
+                    // Blocked/dangerous objects (return undefined or safe alternatives)
+                    window: undefined,
+                    document: undefined,
+                    fetch: undefined,
+                    XMLHttpRequest: undefined,
+                    WebSocket: undefined,
+                    localStorage: undefined,
+                    sessionStorage: undefined,
+                    location: undefined,
+                    history: undefined,
+                    navigator: undefined,
+                    eval: undefined,
+                    Function: undefined
+                };
+                
+                // Execute code in controlled environment with timeout
+                const executeWithTimeout = (code, timeout = 5000) => {
+                    return new Promise((resolve, reject) => {
+                        const timer = setTimeout(() => {
+                            reject(new Error('Code execution timeout (5 seconds)'));
+                        }, timeout);
+                        
+                        try {
+                            const func = new Function('sandbox', `
+                                with (sandbox) {
+                                    try {
+                                        return eval(\`${code.replace(/`/g, '\\`').replace(/\$/g, '\\$')}\`);
+                                    } catch (error) {
+                                        return { error: error.message, type: 'ExecutionError' };
+                                    }
+                                }
+                            `);
+                            
+                            const result = func(sandbox);
+                            clearTimeout(timer);
+                            resolve(result);
+                        } catch (error) {
+                            clearTimeout(timer);
+                            reject(error);
+                        }
+                    });
+                };
+                
+                const result = await executeWithTimeout(code);
+                
+                // Handle execution errors
+                if (result && typeof result === 'object' && result.type === 'ExecutionError') {
+                    throw new Error(result.error);
+                }
+                
+                // Format result for display
+                let displayResult;
+                if (result === undefined) {
+                    displayResult = 'undefined';
+                } else if (result === null) {
+                    displayResult = 'null';
+                } else if (typeof result === 'function') {
+                    displayResult = '[Function]';
+                } else if (typeof result === 'object') {
+                    try {
+                        displayResult = JSON.stringify(result, null, 2);
+                    } catch (e) {
+                        displayResult = '[Object - Cannot serialize]';
+                    }
+                } else {
+                    displayResult = String(result);
+                }
+                
+                // Display code execution in UI with syntax highlighting
+                const container = document.getElementById('conversationContainer');
+                const codeDiv = document.createElement('div');
+                codeDiv.className = 'code-execution';
+                codeDiv.innerHTML = `
+                    <strong>🔧 JavaScript Execution:</strong>
+                    <div class="mt-2">
+                        <strong>Code:</strong>
+                        <pre><code class="language-javascript">${code}</code></pre>
+                    </div>
+                    <div class="mt-2">
+                        <strong>Result:</strong>
+                        <pre><code class="language-json">${displayResult}</code></pre>
+                    </div>
+                    <small class="text-muted">Executed securely in sandboxed environment</small>
+                `;
+                container.appendChild(codeDiv);
+                
+                // Apply syntax highlighting
+                if (typeof hljs !== 'undefined') {
+                    hljs.highlightAll();
+                }
+                
+                return `Executed JavaScript code successfully. Result: ${displayResult}`;
+                
+            } catch (error) {
+                console.error("JavaScript execution error:", error);
+                
+                // Display error in UI
+                const container = document.getElementById('conversationContainer');
+                const codeDiv = document.createElement('div');
+                codeDiv.className = 'code-execution';
+                codeDiv.innerHTML = `
+                    <strong>🔧 JavaScript Execution:</strong>
+                    <div class="mt-2">
+                        <strong>Code:</strong>
+                        <pre><code class="language-javascript">${code}</code></pre>
+                    </div>
+                    <div class="mt-2">
+                        <strong>Error:</strong>
+                        <pre class="text-danger"><code>${error.message}</code></pre>
+                    </div>
+                    <small class="text-muted">Execution failed in sandboxed environment</small>
+                `;
+                container.appendChild(codeDiv);
+                
+                if (typeof hljs !== 'undefined') {
+                    hljs.highlightAll();
+                }
+                
+                return `JavaScript execution error: ${error.message}`;
+            }
+        }
+        
+        // Handle tool calls
+        async function handleToolCall(toolCall) {
+            const { name, arguments: args } = toolCall.function;
+            let result;
+            
+            addMessage(`${name}(${JSON.stringify(args)})`, false, true);
+            
+            switch (name) {
+                case 'google_search':
+                    result = await handleGoogleSearch(args.query);
+                    break;
+                case 'ai_pipe':
+                    result = await handleAIPipe(args.action, args.url, args.data);
+                    break;
+                case 'execute_javascript':
+                    result = await handleJavaScriptExecution(args.code);
+                    break;
+                default:
+                    result = `Unknown tool: ${name}`;
+            }
+            
+            addMessage(result, false, false, true);
+            
+            return {
+                tool_call_id: toolCall.id,
+                role: "tool",
+                content: result
+            };
+        }
+        
+        // Main LLM interaction
+        async function callLLM(messages) {
+            if (!llmConfig) {
+                throw new Error("LLM not configured. Please configure your LLM provider first.");
+            }
+            
+            // Handle different API formats
+            if (llmConfig.baseUrl.includes("geminiv1beta")) {
+                return await callGeminiAPI(messages);
+            } else {
+                return await callOpenAIAPI(messages);
+            }
+        }
+        
+        // OpenAI-style API call (for OpenRouter and OpenAI)
+        async function callOpenAIAPI(messages) {
+            let model = "gpt-4o-mini"; // default
+            if (llmConfig.baseUrl.includes("openrouter")) {
+                model = llmConfig.models?.[0] || "openai/gpt-4o-mini";
+            } else {
+                model = llmConfig.models?.[0] || "gpt-4o-mini";
+            }
+            
+            const response = await fetch(`${llmConfig.baseUrl}/chat/completions`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${llmConfig.apiKey}`
+                },
+                body: JSON.stringify({
+                    model: model,
+                    messages: messages,
+                    tools: tools,
+                    tool_choice: "auto",
+                    temperature: 0.7
+                })
+            });
+            
+            if (!response.ok) {
+                const errorText = await response.text();
+                throw new Error(`LLM API error: ${response.status} ${response.statusText} - ${errorText}`);
+            }
+            
+            const data = await response.json();
+            return data.choices[0].message;
+        }
+        
+        // Google Gemini API call (native format)
+        async function callGeminiAPI(messages) {
+            // Convert OpenAI messages to Gemini format
+            const contents = messages
+                .filter(msg => msg.role !== 'tool') // Filter out tool messages for now
+                .map(msg => ({
+                    parts: [{ text: msg.content }],
+                    role: msg.role === 'assistant' ? 'model' : 'user'
+                }));
+            
+            const response = await fetch(`${llmConfig.baseUrl}/models/gemini-1.5-flash:generateContent`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${llmConfig.apiKey}`
+                },
+                body: JSON.stringify({
+                    contents: contents,
+                    generationConfig: {
+                        temperature: 0.7,
+                        maxOutputTokens: 1000
+                    }
+                })
+            });
+            
+            if (!response.ok) {
+                const errorText = await response.text();
+                throw new Error(`Gemini API error: ${response.status} ${response.statusText} - ${errorText}`);
+            }
+            
+            const data = await response.json();
+            
+            // Convert Gemini response back to OpenAI format
+            const content = data.candidates?.[0]?.content?.parts?.[0]?.text || "No response generated";
+            
+            // Note: Gemini doesn't support function calling in the same way, so we'll use text parsing
+            // For now, return a simple message without tool calls
+            return {
+                role: "assistant",
+                content: content,
+                tool_calls: [] // Gemini doesn't support OpenAI-style tool calls
+            };
+        }
+        
+        // Main agent loop
+        async function agentLoop(userMessage) {
+            try {
+                // Add user message to conversation
+                conversation.push({ role: "user", content: userMessage });
+                addMessage(userMessage, true);
+                
+                let continueLoop = true;
+                
+                while (continueLoop) {
+                    // Call LLM with current conversation
+                    const response = await callLLM(conversation);
+                    
+                    // Add LLM response to conversation
+                    conversation.push(response);
+                    
+                    // Display LLM output if any
+                    if (response.content) {
+                        addMessage(response.content);
+                    }
+                    
+                    // Handle tool calls if any
+                    if (response.tool_calls && response.tool_calls.length > 0) {
+                        // Process all tool calls (potentially in parallel)
+                        const toolResults = await Promise.all(
+                            response.tool_calls.map(handleToolCall)
+                        );
+                        
+                        // Add tool results to conversation
+                        conversation.push(...toolResults);
+                    } else {
+                        // No more tool calls, exit loop
+                        continueLoop = false;
+                    }
+                }
+            } catch (error) {
+                showAlert(`Error in agent loop: ${error.message}`, "danger");
+                console.error("Agent loop error:", error);
+            }
+        }
+        
+        // Form submission handler
+        document.getElementById('chatForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const input = document.getElementById('userInput');
+            const submitBtn = document.getElementById('submitBtn');
+            const userMessage = input.value.trim();
+            
+            if (!userMessage) return;
+            
+            // Disable form during processing
+            input.disabled = true;
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Processing...';
+            submitBtn.classList.add('btn-loading');
+            
+            // Clear input
+            input.value = '';
+            
+            try {
+                await agentLoop(userMessage);
+            } finally {
+                // Re-enable form
+                input.disabled = false;
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = 'Send';
+                submitBtn.classList.remove('btn-loading');
+                input.focus();
+            }
+        });
+        
+        // Initialize on page load
+        init();
+        
+        // Sample conversation for demonstration
+        window.runDemo = async function() {
+            const demoMessages = [
+                "Hello! Can you help me find recent information about artificial intelligence trends?",
+                "Now execute some JavaScript to calculate the fibonacci sequence for the first 10 numbers",
+                "Can you use AI Pipe to check similarity between 'machine learning' and 'artificial intelligence'?"
+            ];
+            
+            for (const message of demoMessages) {
+                document.getElementById('userInput').value = message;
+                await new Promise(resolve => setTimeout(resolve, 1000));
+                document.getElementById('chatForm').dispatchEvent(new Event('submit'));
+                await new Promise(resolve => setTimeout(resolve, 3000));
+            }
+        };
+        
+        // Example tools usage patterns for reference
+        const examples = {
+            search: "Search for 'latest AI developments 2025'",
+            aiPipe: "Use AI Pipe to calculate similarity between documents",
+            javascript: "Execute JavaScript: console.log('Hello from agent!')",
+            complex: "Help me research Python web frameworks, then write code to compare their GitHub stars"
+        };
+        
+        // Add examples to the page
+        setTimeout(() => {
+            const container = document.getElementById('conversationContainer');
+            if (container.children.length === 0) {
+                container.innerHTML = `
+                    <div class="text-muted text-center py-4">
+                        <h5>🚀 Welcome to LLM Agent POC</h5>
+                        <p>This agent can use multiple tools to help you:</p>
+                        <ul class="list-unstyled">
+                            <li><strong>🔍 Google Search:</strong> Find information on the web</li>
+                            <li><strong>🔧 AI Pipe:</strong> Proxy API calls and calculate similarities</li>
+                            <li><strong>💻 JavaScript Execution:</strong> Run code and see results</li>
+                        </ul>
+                        <p class="mt-3"><em>Try asking: "${examples.complex}"</em></p>
+                        <button class="btn btn-outline-primary btn-sm" onclick="runDemo()">🎬 Run Demo</button>
+                    </div>
+                `;
+            }
+        }, 100);
+    </script>
+</body>
+</html>
